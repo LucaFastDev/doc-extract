@@ -250,7 +250,7 @@ secret and the two Vault entries `process-queue` already reads (Environment and 
       "stale_uploads_removed":0,"reservations_released":0}`, with `files_failed` 0; a 401 means the
       Vault `cron_secret` and the `CRON_SECRET` function secret differ. Edge Functions →
       `purge-files` → Logs shows the same invocation answered 200, with no "could not remove" line.
-      Passed 2026-11-10.
+      Passed 2026-11-10, and again for the scheduled run of 2026-11-11.
 - [x] Nothing older is left: SQL editor, `select count(*) from documents where created_at < now() -
       interval '8 days' and file_deleted_at is null` (Pass: 0), `select count(*) from documents
       where status = 'uploading' and created_at < now() - interval '1 day'` (Pass: 0), and `select
@@ -427,7 +427,7 @@ This app takes **no real payments**. Every item here checks that only test mode 
 - [x] Edge Functions → `process-queue` and `purge-files` → Logs: recent invocations return 200 (a
       401 means the cron job's `CRON_SECRET` does not match the function's). `process-queue` is
       invoked only while a document is queued, so its log is empty for an idle period. Passed
-      2026-11-10.
+      2026-11-10 and 2026-11-11.
 - [x] Retention (OQ-14, OQ-39): SQL editor, `select count(*) from documents where created_at <
       now() - interval '8 days' and file_deleted_at is null`. Pass: 0.
 - [x] Queue: SQL editor, `select * from pgmq.metrics('extract')`. Pass: the oldest message is less
