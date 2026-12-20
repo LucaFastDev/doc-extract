@@ -172,8 +172,8 @@ it to the `submit-document` Edge Function, which counts its pages and reserves t
 ## Extraction
 
 Milestone 5: `submit-document` sends each accepted document to the pgmq queue `extract`; a pg_cron
-job posts to `process-queue` every 10 seconds, which reserves spend, calls Claude and stores the
-result (sections 6.1, 6.3, 6.4, 7 and 9).
+job posts to `process-queue` every 10 seconds while the queue holds a visible message, which
+reserves spend, calls Claude and stores the result (sections 6.1, 6.3, 6.4, 7 and 9).
 
 - [x] `submit-document` is redeployed from the release's commit (it now sends to the queue):
       `supabase functions deploy submit-document --project-ref <prod ref>`, with "Enforce JWT
@@ -250,6 +250,7 @@ secret and the two Vault entries `process-queue` already reads (Environment and 
       "stale_uploads_removed":0,"reservations_released":0}`, with `files_failed` 0; a 401 means the
       Vault `cron_secret` and the `CRON_SECRET` function secret differ. Edge Functions →
       `purge-files` → Logs shows the same invocation answered 200, with no "could not remove" line.
+      Passed 2026-11-10, and again for the scheduled run of 2026-11-11.
 - [x] Nothing older is left: SQL editor, `select count(*) from documents where created_at < now() -
       interval '8 days' and file_deleted_at is null` (Pass: 0), `select count(*) from documents
       where status = 'uploading' and created_at < now() - interval '1 day'` (Pass: 0), and `select
@@ -359,13 +360,13 @@ out links to the wrong place, and an unset one makes creating an invitation fail
 
 This app takes **no real payments**. Every item here checks that only test mode is in use.
 
-- [ ] `STRIPE_SECRET_KEY` in Vercel is a **test** key (`sk_test_…`); no live key (`sk_live_…` or
+- [x] `STRIPE_SECRET_KEY` in Vercel is a **test** key (`sk_test_…`); no live key (`sk_live_…` or
       `rk_live_…`) is set anywhere. Pass: Stripe dashboard → Developers → API keys, with "Test
       mode" on, shows the key whose last four characters match. A key that does not start with
       `sk_test_` stops the server (`src/instrumentation.ts`, section 6.2): every page and route,
       the landing page and the demo included, answers 500, and Vercel's function log says
       "STRIPE_SECRET_KEY does not start with sk_test_". An unset key does not stop the server: the
-      demo and the landing page work, and only the billing calls fail.
+      demo and the landing page work, and only the billing calls fail. Passed 2026-11-10.
 - [x] Stripe dashboard (test mode) → Products: the Pro product has a recurring price of **$19 a
       month in USD** with no trial (OQ-24); its price id is the one in `STRIPE_PRICE_PRO`. Pass:
       SQL editor, `select monthly_price_usd from plan_limits where plan = 'pro'` is the same 19.00,
@@ -401,8 +402,22 @@ This app takes **no real payments**. Every item here checks that only test mode 
 - [x] SQL editor, `select jobname, schedule, active from cron.job`. Pass: `process-queue` (every 10
       seconds), `purge-files` (daily at 03:00 UTC) and `cron-history-cleanup` (daily at 03:30 UTC)
       are listed and `active`.
+- [ ] The `process-queue` job posts only when a message is visible (migration
+      `20261120102848_process_queue_only_when_visible.sql`, section 6.4): SQL editor, `select
+      count(*) as jobs, bool_and(username = 'postgres') as as_postgres, bool_and(command like
+      '%where exists (select 1 from pgmq.q_extract q where q.vt <= now())%') as guarded from
+      cron.job where jobname = 'process-queue'`. Pass: 1, true, true (one job, not a second one
+      under another role, and it runs as the role that owns the queue table).
+- [ ] Idle log volume: after an hour with no upload, dashboard → Logs → Logs Explorer, time range
+      **Last hour** only (a wider range spends the organisation's Log Query allowance), `select
+      source, count(*) as n from logs group by source order by n desc limit 20`. Pass: `edge_logs`
+      and `function_edge_logs` are near 0 (they were about 358 and 357 an hour before the
+      migration); `postgres_logs` stays near 720, pg_cron's start and completed lines for each
+      run, which is expected.
 - [x] `process-queue` job runs reach the function: SQL editor, `select status_code, content,
-      error_msg, created from net._http_response order by id desc limit 10`. Pass: recent rows are
+      error_msg, created from net._http_response order by id desc limit 10`. pg_net keeps answers
+      for about 6 hours and the job sends nothing while the queue is empty, so upload a document
+      first if there are no rows. Pass: recent rows are
       200 with `{"outcome": …}`; a 401 means the Vault `cron_secret` and the `CRON_SECRET` function
       secret differ, a 404 or "Couldn't resolve host name" a wrong `functions_base_url`. The job
       sends `app_config.extract_concurrency` requests per run, so 0 there pauses extraction.
@@ -410,7 +425,9 @@ This app takes **no real payments**. Every item here checks that only test mode 
       using (jobid) order by start_time desc limit 20`. Pass: recent runs of both jobs show
       `succeeded`.
 - [x] Edge Functions → `process-queue` and `purge-files` → Logs: recent invocations return 200 (a
-      401 means the cron job's `CRON_SECRET` does not match the function's).
+      401 means the cron job's `CRON_SECRET` does not match the function's). `process-queue` is
+      invoked only while a document is queued, so its log is empty for an idle period. Passed
+      2026-11-10 and 2026-11-11.
 - [x] Retention (OQ-14, OQ-39): SQL editor, `select count(*) from documents where created_at <
       now() - interval '8 days' and file_deleted_at is null`. Pass: 0.
 - [x] Queue: SQL editor, `select * from pgmq.metrics('extract')`. Pass: the oldest message is less
@@ -428,7 +445,7 @@ This app takes **no real payments**. Every item here checks that only test mode 
 
 ## Rollback
 
-- [ ] How to go back: in Vercel → Deployments, promote the previous production deploy; redeploy
+- [x] How to go back: in Vercel → Deployments, promote the previous production deploy; redeploy
       the previous release's Edge Functions with `supabase functions deploy` from that commit.
       Migrations only move forward: a migration that needs undoing gets a new follow-up migration,
-      named in the release notes.
+      named in the release notes. Passed 2026-11-10.
